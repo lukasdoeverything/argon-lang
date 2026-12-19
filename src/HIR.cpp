@@ -63,6 +63,8 @@ NodeKind statementKind(ast::Stmt::Kind kind) {
     case ast::Stmt::Kind::Impl: return NodeKind::Impl;
     case ast::Stmt::Kind::Try: return NodeKind::Try;
     case ast::Stmt::Kind::Catch: return NodeKind::Catch;
+    case ast::Stmt::Kind::Requires:
+    case ast::Stmt::Kind::Ensures: return NodeKind::ExpressionStatement;
     }
     return NodeKind::Block;
 }

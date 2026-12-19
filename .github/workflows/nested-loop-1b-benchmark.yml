@@ -1,0 +1,192 @@
+name: 1B Nested Loop Swan vs Rust Benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "benchmarks/nested_loop_1b.*"
+      - ".github/workflows/nested-loop-1b-benchmark.yml"
+      - "src/**"
+      - "include/**"
+      - "runtime/**"
+      - "tools/swanc.cpp"
+      - "CMakeLists.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nested-loop-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out PR commit
+        uses: actions/checkout@v4
+
+      - name: Install LLVM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang cmake ninja-build llvm-dev lld
+
+      - name: Build Swan compiler
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target swanc --parallel 2
+
+      - name: Compile Swan and Rust workloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/nested-loop-results
+          measure_compile() {
+            local key="$1"; shift
+            local start finish
+            start=$(date +%s%N)
+            "$@"
+            finish=$(date +%s%N)
+            awk -v a="$start" -v b="$finish" 'BEGIN { printf "%.6f\n", (b-a)/1000000000 }' > "build/nested-loop-results/$key.compile_seconds"
+          }
+          measure_compile swan ./build/swanc -O3 benchmarks/nested_loop_1b.swan -o build/nested_loop_swan
+          measure_compile rust rustc --edition=2021 -C opt-level=3 -C codegen-units=1 benchmarks/nested_loop_1b.rs -o build/nested_loop_rust
+
+      - name: Run identical 1B workloads and sample RSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import statistics
+          import subprocess
+          import time
+          from pathlib import Path
+
+          root = Path("build/nested-loop-results")
+          programs = [
+              ("Swan", "swan", "build/nested_loop_swan"),
+              ("Rust", "rust", "build/nested_loop_rust"),
+          ]
+          expected = None
+          results = []
+          repetitions = 3
+
+          # Alternate execution order to reduce systematic thermal/order bias.
+          schedules = [
+              programs if run % 2 == 0 else list(reversed(programs))
+              for run in range(repetitions)
+          ]
+          samples = {name: {"times": [], "peaks": [], "floors": []}
+                     for name, _, _ in programs}
+
+          for run_index, schedule in enumerate(schedules, 1):
+              for language, key, executable in schedule:
+                  started = time.perf_counter_ns()
+                  proc = subprocess.Popen(
+                      [executable], stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE, text=True
+                  )
+                  rss = []
+                  while proc.poll() is None:
+                      try:
+                          with open(f"/proc/{proc.pid}/status") as status:
+                              for line in status:
+                                  if line.startswith("VmRSS:"):
+                                      rss.append(int(line.split()[1]) * 1024)
+                                      break
+                      except FileNotFoundError:
+                          pass
+                      time.sleep(0.001)
+                  stdout, stderr = proc.communicate()
+                  elapsed = (time.perf_counter_ns() - started) / 1e9
+                  if proc.returncode != 0:
+                      raise SystemExit(f"{language} run {run_index} failed: {stderr}")
+                  output = stdout.strip()
+                  if not output.startswith("checksum="):
+                      raise SystemExit(f"{language} invalid output: {output!r}")
+                  if expected is None:
+                      expected = output
+                  elif output != expected:
+                      raise SystemExit(
+                          f"checksum mismatch: {language}={output}, expected={expected}"
+                      )
+                  if not rss:
+                      raise SystemExit(f"RSS sampler captured no samples for {language}")
+                  samples[language]["times"].append(elapsed)
+                  samples[language]["peaks"].append(max(rss))
+                  samples[language]["floors"].append(min(rss))
+                  print(f"{language} run {run_index}: {elapsed:.6f}s, "
+                        f"peak RSS {max(rss)/(1024*1024):.2f} MiB")
+
+          for language, key, _ in programs:
+              data = samples[language]
+              results.append({
+                  "language": language,
+                  "compile_seconds": float((root / f"{key}.compile_seconds").read_text()),
+                  "runtime_seconds": data["times"],
+                  "runtime_median_seconds": statistics.median(data["times"]),
+                  "runtime_min_seconds": min(data["times"]),
+                  "runtime_max_seconds": max(data["times"]),
+                  "peak_rss_mib_median": statistics.median(data["peaks"]) / (1024*1024),
+                  "lowest_rss_mib_median": statistics.median(data["floors"]) / (1024*1024),
+                  "checksum": expected,
+                  "validation": "PASS",
+              })
+
+          by_name = {r["language"]: r for r in results}
+          swan = by_name["Swan"]
+          rust = by_name["Rust"]
+          report = {
+              "workload": "three nested loops, 1000 x 1000 x 1000 = 1,000,000,000 iterations",
+              "operation": "identical signed 64-bit recurrence with a 31-bit mask per iteration",
+              "repetitions": repetitions,
+              "optimization": "Swan -O3; Rust rustc -C opt-level=3 -C codegen-units=1",
+              "memory_method": "Linux /proc VmRSS sampled every 1 ms",
+              "checksum": expected,
+              "results": results,
+              "comparison": {
+                  "swan_runtime_vs_rust": swan["runtime_median_seconds"] / rust["runtime_median_seconds"],
+                  "swan_compile_vs_rust": swan["compile_seconds"] / rust["compile_seconds"],
+                  "swan_peak_rss_vs_rust": swan["peak_rss_mib_median"] / rust["peak_rss_mib_median"],
+              },
+          }
+          (root / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+          lines = [
+              "# 1B Nested Loop Benchmark: Swan vs Rust",
+              "",
+              f"Workload: {report['workload']}.",
+              f"Checksum validated identically: {expected}.",
+              "",
+              "| Language | Compile + link (s) | Runtime median (s) | Min (s) | Max (s) | Peak RSS (MiB) | Lowest RSS (MiB) |",
+              "|---|---:|---:|---:|---:|---:|---:|",
+          ]
+          for r in results:
+              lines.append(
+                  f"| {r['language']} | {r['compile_seconds']:.6f} | "
+                  f"{r['runtime_median_seconds']:.6f} | {r['runtime_min_seconds']:.6f} | "
+                  f"{r['runtime_max_seconds']:.6f} | {r['peak_rss_mib_median']:.2f} | "
+                  f"{r['lowest_rss_mib_median']:.2f} |"
+              )
+          lines += [
+              "",
+              f"Swan/Rust runtime ratio: {report['comparison']['swan_runtime_vs_rust']:.3f}x "
+              "(above 1.0 means Swan is slower).",
+              "",
+              "Each executable ran three times in alternating order. Compilation includes "
+              "compiler startup and native linking. RSS is sampled every 1 ms; short-lived "
+              "peaks between samples may be missed. Both programs execute the same loop "
+              "bounds, recurrence, and checksum validation.",
+              "",
+          ]
+          (root / "comparison.md").write_text("\n".join(lines))
+          print("\n".join(lines))
+          PY
+
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: swan-rust-1b-nested-loop-benchmark
+          path: build/nested-loop-results/comparison.*
+          if-no-files-found: error

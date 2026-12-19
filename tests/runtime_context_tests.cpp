@@ -772,6 +772,9 @@ int main() {
     SwanRuntimeMetrics unboundedMetrics{};
     swan_runtime_get_metrics(unbounded, &unboundedMetrics);
     assert(unboundedMetrics.steps_consumed == UINT64_MAX);
+    // The unlimited fast path still observes asynchronous cancellation.
+    swan_runtime_cancel(unbounded);
+    assert(!swan_runtime_consume_steps(unbounded, 1));
     swan_runtime_destroy(unbounded);
     return 0;
 }

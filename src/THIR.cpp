@@ -261,8 +261,11 @@ private:
             case hir::NodeKind::While: {
                 const TypedNode* typed = module_.get(id);
                 if (typed && typed->hasConstantLoopCondition &&
-                    !typed->constantLoopCondition)
+                    !typed->constantLoopCondition) {
+                    current = emitStatements(current, node->alternative);
+                    if (current == 0) return 0;
                     break;
+                }
                 const std::uint32_t conditionBlock = createBlock();
                 const std::uint32_t bodyBlock = createBlock();
                 const std::uint32_t exitBlock = createBlock();
@@ -284,7 +287,8 @@ private:
                         exit->terminator.first = conditionBlock;
                     }
                 }
-                current = exitBlock;
+                current = emitStatements(exitBlock, node->alternative);
+                if (current == 0) return 0;
                 break;
             }
             case hir::NodeKind::Loop: {

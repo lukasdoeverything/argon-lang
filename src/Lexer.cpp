@@ -188,7 +188,9 @@ TokenKind keywordKind(std::string_view text) noexcept {
     case 3532702267u: return text == "static" ? TokenKind::KwReserved : TokenKind::Identifier;
     case 2462236192u: return text == "struct" ? TokenKind::KwStruct : TokenKind::Identifier;
     case 2480955249u: return text == "switch" ? TokenKind::KwReserved : TokenKind::Identifier;
-    case 3844270454u: return text == "then" ? TokenKind::KwReserved : TokenKind::Identifier;
+    case 3844270454u: return text == "then" ? TokenKind::KwThen : TokenKind::Identifier;
+    case 2609687125u: return text == "requires" ? TokenKind::KwRequires : TokenKind::Identifier;
+    case 1933226828u: return text == "ensures" ? TokenKind::KwEnsures : TokenKind::Identifier;
     case 3331365182u: return text == "thread_fn" ? TokenKind::KwFnThread : TokenKind::Identifier;
     case 2054714927u: return text == "throw" ? TokenKind::KwReserved : TokenKind::Identifier;
     case 1851088043u: return text == "trait" ? TokenKind::KwReserved : TokenKind::Identifier;
@@ -1082,6 +1084,9 @@ std::string_view tokenKindName(TokenKind kind) noexcept {
         SWAN_TOKEN(KwFalse);
         SWAN_TOKEN(KwFrom);
         SWAN_TOKEN(KwUpto);
+        SWAN_TOKEN(KwRequires);
+        SWAN_TOKEN(KwEnsures);
+        SWAN_TOKEN(KwThen);
         SWAN_TOKEN(KwReserved);
         SWAN_TOKEN(Power);
         SWAN_TOKEN(IntegerDivide);

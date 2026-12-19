@@ -609,7 +609,27 @@ extern "C" int32_t swan_runtime_check(SwanRuntimeContext* context) {
 }
 
 extern "C" int32_t swan_runtime_consume_steps(SwanRuntimeContext* context, uint64_t amount) {
-    if (!context || !swan_runtime_check(context)) return 0;
+    if (!context) return 0;
+
+    // Generated code already polls the full runtime state at each basic-block
+    // safepoint. In the common unlimited-execution configuration, instruction
+    // accounting only needs to observe sticky failure/cancellation flags here;
+    // calling swan_runtime_check for every IR instruction also reads the clock
+    // and repeats timeout bookkeeping on the loop's hottest path.
+    if (context->config.max_steps == 0 && context->config.timeout_ns == 0) {
+        if (context->failed.load(std::memory_order_acquire) ||
+            context->cancelled.load(std::memory_order_acquire))
+            return 0;
+        uint64_t current = context->steps.load(std::memory_order_relaxed);
+        for (;;) {
+            const uint64_t next = amount > std::numeric_limits<uint64_t>::max() - current
+                ? std::numeric_limits<uint64_t>::max() : current + amount;
+            if (context->steps.compare_exchange_weak(current, next,
+                std::memory_order_relaxed, std::memory_order_relaxed)) return 1;
+        }
+    }
+
+    if (!swan_runtime_check(context)) return 0;
     if (!context->config.max_steps) {
         uint64_t current = context->steps.load(std::memory_order_relaxed);
         for (;;) {

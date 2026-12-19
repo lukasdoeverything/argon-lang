@@ -47,6 +47,9 @@ enum class TokenKind {
     KwFalse,
     KwFrom,
     KwUpto,
+    KwRequires,
+    KwEnsures,
+    KwThen,
     KwReserved,
 
     Colon,

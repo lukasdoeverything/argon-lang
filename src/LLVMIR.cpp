@@ -765,28 +765,39 @@ LLVMModuleResult IRGenerator::generate(const ir::Module& src) const {
     c, bb.name + ".runtime.body", fi);
    b.CreateCondBr(safepointSucceeded, sourceBodyBlock, runtimeFailureBlock);
    b.SetInsertPoint(sourceBodyBlock);
-   for(const auto& i:bb.instructions){
-    llvm::Value* sourceFile = f.sourceFile.empty()
-     ? static_cast<llvm::Value*>(llvm::ConstantPointerNull::get(bytePointerType))
-     : b.CreateGlobalStringPtr(f.sourceFile, "swan.source.file");
-    auto* locationResult = b.CreateCall(runtimeUpdateFrameLocationFunction, {
-     runtimeContext, sourceFile,
-     llvm::ConstantInt::get(i32RuntimeType, i.location.line),
-     llvm::ConstantInt::get(i32RuntimeType, i.location.column)
-    }, "swan.runtime.source.location");
-    auto* locationSucceeded = b.CreateICmpNE(
-     locationResult, llvm::ConstantInt::get(i32RuntimeType, 0));
-    auto* stepBlock = llvm::BasicBlock::Create(
-     c, bb.name + ".runtime.step", fi);
-    b.CreateCondBr(locationSucceeded, stepBlock, runtimeFailureBlock);
-    b.SetInsertPoint(stepBlock);
+   for(std::size_t instructionIndex=0; instructionIndex<bb.instructions.size(); ++instructionIndex){
+    const auto& i=bb.instructions[instructionIndex];
+
+    // A basic-block entry establishes the current source location. Refresh it
+    // before calls as well, since calls are the common source of runtime
+    // failures. Updating the mutex-protected frame for every lowered arithmetic
+    // or temporary instruction made loop bodies pay several runtime operations
+    // per source statement without improving diagnostic precision.
+    if(instructionIndex==0 || i.opcode==ir::Opcode::Call ||
+       i.opcode==ir::Opcode::IndirectCall){
+     llvm::Value* sourceFile = f.sourceFile.empty()
+      ? static_cast<llvm::Value*>(llvm::ConstantPointerNull::get(bytePointerType))
+      : b.CreateGlobalStringPtr(f.sourceFile, "swan.source.file");
+     auto* locationResult = b.CreateCall(runtimeUpdateFrameLocationFunction, {
+      runtimeContext, sourceFile,
+      llvm::ConstantInt::get(i32RuntimeType, i.location.line),
+      llvm::ConstantInt::get(i32RuntimeType, i.location.column)
+     }, "swan.runtime.source.location");
+     auto* locationSucceeded = b.CreateICmpNE(
+      locationResult, llvm::ConstantInt::get(i32RuntimeType, 0));
+     auto* locationBlock = llvm::BasicBlock::Create(
+      c, bb.name + ".runtime.location." + std::to_string(instructionIndex), fi);
+     b.CreateCondBr(locationSucceeded, locationBlock, runtimeFailureBlock);
+     b.SetInsertPoint(locationBlock);
+    }
+
     auto* stepResult = b.CreateCall(runtimeGeneratedConsumeStepsFunction, {
      runtimeContext, llvm::ConstantInt::get(i64Type, 1)
     }, "swan.runtime.step");
     auto* stepSucceeded = b.CreateICmpNE(
      stepResult, llvm::ConstantInt::get(i32RuntimeType, 0));
     auto* instructionBlock = llvm::BasicBlock::Create(
-     c, bb.name + ".runtime.instruction", fi);
+     c, bb.name + ".runtime.instruction." + std::to_string(instructionIndex), fi);
     b.CreateCondBr(stepSucceeded, instructionBlock, runtimeFailureBlock);
     b.SetInsertPoint(instructionBlock);
     auto op=[&](std::size_t n)->llvm::Value*{if(n>=i.operands.size()||!vals.count(i.operands[n]))return nullptr;return vals[i.operands[n]];};

@@ -1059,5 +1059,53 @@ int main() {
                swanc::cmm::source::StorageClass::Heap);
     }
 
+    // Contracts must survive the full compiler pipeline, and a while-then
+    // block must be lowered onto the loop's normal exit edge.
+    {
+        const auto contractCompilation = compiler.compile(
+            "fn count(limit Int) -> Int\n"
+            "    requires limit >= 0\n"
+            "    ensures result == limit\n"
+            "    var index Int = 0\n"
+            "    while index < limit\n"
+            "        index += 1\n"
+            "    then\n"
+            "        print(index)\n"
+            "    return index\n",
+            "contracts-and-then.swan");
+        assert(contractCompilation.ok());
+        assert(swanc::hir::Verifier::verify(contractCompilation.hirModule).empty());
+        assert(swanc::mir::Verifier::verify(contractCompilation.mirModule).empty());
+        assert(swanc::ir::Verifier{}.verify(contractCompilation.module).empty());
+
+        bool sawContractAbort = false;
+        bool sawLoopExitPrint = false;
+        for (const auto& function : contractCompilation.module.functions) {
+            for (const auto& block : function.blocks) {
+                for (const auto& instruction : block.instructions) {
+                    if (instruction.opcode == swanc::ir::Opcode::Call &&
+                        instruction.text.find("abort") != std::string::npos)
+                        sawContractAbort = true;
+                }
+            }
+        }
+        // The loop's post-termination statements are stored on its
+        // alternative edge and emitted into a THIR flow block.
+        for (const auto& node : contractCompilation.thirModule.source.nodes) {
+            if (node.kind != swanc::hir::NodeKind::While) continue;
+            for (const auto thenStatement : node.alternative) {
+                for (const auto& function : contractCompilation.thirModule.functions) {
+                    for (const auto& block : function.blocks) {
+                        if (std::find(block.statements.begin(), block.statements.end(),
+                                      thenStatement) != block.statements.end())
+                            sawLoopExitPrint = true;
+                    }
+                }
+            }
+        }
+        assert(sawContractAbort);
+        assert(sawLoopExitPrint);
+    }
+
     return 0;
 }

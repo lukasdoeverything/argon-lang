@@ -153,6 +153,7 @@ guarantee that every word has complete semantic or backend support.
 | `return` | Return from a function |
 | `break`, `continue` | Loop control |
 | `block` | Explicit nested block |
+| `then` | Sequential statement prefix or post-`while` block |
 | `pass` | Empty statement |
 | `try`, `catch` | Exception-handling syntax |
 | `throw`, `rethrow` | Exception propagation vocabulary |
@@ -170,15 +171,16 @@ guarantee that every word has complete semantic or backend support.
 | `async`, `await` | Asynchronous function vocabulary |
 | `static`, `inline`, `final` | Declaration modifiers |
 | `pre`, `post` | Pre/post modifier vocabulary |
-| `init`, `then` | Reserved grammar vocabulary |
+| `init` | Initialization method vocabulary |
+| `requires`, `ensures` | Function precondition and postcondition clauses |
 | `root`, `class`, `union` | Aggregate/type vocabulary |
 | `bool`, `int`, `float` | Built-in type spellings |
 | `not` | Logical negation spelling |
 
 The lexer also reserves `await`, `async`, `root`, `class`, `case`, `as`,
 `is`, `pass`, `try`, `trait`, `impl`, `init`, `throw`, `rethrow`,
-`catch`, `then`, visibility words, primitive type words, and several modifier
-words as reserved tokens. Some are parsed and represented in the AST while their
+`catch`, `then`, `requires`, `ensures`, visibility words, primitive type words,
+and several modifier words as reserved tokens. Some are parsed and represented in the AST while their
 full semantic or backend behavior remains incomplete.
 
 **Not keywords:** `alloc`, `new`, `deinit`, and similar allocator/lifetime names
@@ -310,6 +312,57 @@ fn greet(name str, punctuation str = "!")
     print("Hello, " + name + punctuation)
 ```
 
+### Preconditions and postconditions
+
+Function contracts are written at the beginning of a function body. Every
+`requires` condition is checked before the function's statements run. Every
+`ensures` condition is checked immediately before each return; within an
+`ensures` expression, `result` refers to the value being returned.
+
+```swan
+fn bounded(value int, upper int) -> int
+    requires value <= upper
+    ensures result == upper
+    return upper
+```
+
+A failed contract calls the runtime `abort` builtin with a contract-violation
+message. Put all `requires` clauses before all `ensures` clauses. Contracts
+belong at the start of the function body, before ordinary statements.
+
+### Operators
+
+The lexer tokenizes the following operator families. The expression parser consumes
+expression operators; arrows and range markers are also used by declaration and
+control-flow grammar:
+
+| Family | Operators |
+|---|---|
+| Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `>>>=`, `??=` |
+| Arithmetic | `+`, `-`, `*`, `/`, `%`, `**`, `++`, `--` |
+| Comparison and membership | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<=>`, `in`, `is`, `as` |
+| Logical | `!`, `not`, `&&`, `and`, `||`, `or`, `^^` |
+| Bitwise and shifts | `~`, `&`, `|`, `^`, `<<`, `>>`, `>>>` |
+| Null-coalescing and optional access | `??`, `??=`, `?.`, `?[` |
+| Ranges and structural operators | `..`, `..=`, `..<`, `...`, `.*`, `->`, `->*`, `=>` |
+
+The lexer uses longest-match recognition for overlapping spellings such as
+`>=`/`>`, `>>>=`/`>>>`, and `**=`/`**`. The spellings `//`
+and `#` begin line comments; `//` is therefore not an integer-division
+operator in source code. Operator tokenization and expression support are tested
+separately from the semantic/backend support of each operator.
+
+### Sequential `then` statements
+
+Prefix a statement with `then` to make the sequential continuation explicit.
+A bare binding after `then` is treated as a `let` declaration.
+
+```swan
+fn main()
+    then answer = bounded(4, 9)
+    then print(answer)
+```
+
 ## 7. Branches, loops, and ranges
 
 ### Conditional branches
@@ -337,6 +390,21 @@ fn require_name(name str) -> bool
 
 The supported semantic analysis requires a guard else block that exits the current
 path (currently modeled through return in the guard analysis).
+
+### Post-loop `then` block
+
+A `then` block after a `while` body runs once when that loop exits. It is
+outside the loop body and can use bindings from the surrounding function scope.
+
+```swan
+fn count(limit int) -> int
+    var current int = 0
+    while current < limit
+        current += 1
+    then
+        print("Loop ended at:", current)
+    return current
+```
 
 ### Loops
 

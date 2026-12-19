@@ -26,7 +26,7 @@ static void testSwanKeywords() {
         "fn return async await let var const struct enum root class if else "
         "match case guard for while in break continue as is upto true false "
         "none pass try init deinit null throw rethrow catch then alloc public "
-        "private internal protected bool int float union switch operator extern static inline "
+        "private internal protected bool int float union switch operator extern static inline requires ensures "
         "thread_fn new cast type namespace export import not final pre post");
     const auto result = lexer.tokenize();
     CHECK(result.ok());
@@ -35,8 +35,8 @@ static void testSwanKeywords() {
         if (token.kind != TokenKind::Newline && token.kind != TokenKind::EndOfFile)
             words.push_back(token.lexeme);
     }
-    if (words.size() != 61) std::cerr << "keyword token count: " << words.size() << "\\n";
-    CHECK(words.size() == 61);
+    if (words.size() != 63) std::cerr << "keyword token count: " << words.size() << "\n";
+    CHECK(words.size() == 63);
     CHECK(words.front() == "fn");
     CHECK(words[words.size() - 1] == "post");
     for (const auto& token : result.tokens) {
@@ -45,6 +45,9 @@ static void testSwanKeywords() {
         if (token.lexeme == "public" || token.lexeme == "private" ||
             token.lexeme == "internal" || token.lexeme == "protected")
             CHECK(token.kind == TokenKind::KwReserved);
+        if (token.lexeme == "requires") CHECK(token.kind == TokenKind::KwRequires);
+        if (token.lexeme == "ensures") CHECK(token.kind == TokenKind::KwEnsures);
+        if (token.lexeme == "then") CHECK(token.kind == TokenKind::KwThen);
     }
 }
 
@@ -187,11 +190,63 @@ static void testUnterminatedMultilineBlockCommentTokenOrder() {
     CHECK(result.tokens.back().kind == TokenKind::EndOfFile);
 }
 
+static void testCompleteOperationalOperatorTokens() {
+    swanc::Lexer lexer(
+        "= == ! != < <= > >= <=> "
+        "+ ++ - -- * / % ** "
+        "+= -= *= /= %= **= && || ^^ & | ^ ~ "
+        "&= |= ^= << >> >>> <<= >>= >>>= "
+        "? ?? ??= ?. ?[ ] .* -> ->* => .. ..= ..< ...\n");
+    const auto result = lexer.tokenize();
+    CHECK(result.ok());
+    const auto tokens = kinds(result);
+    const std::vector<TokenKind> expected{
+        TokenKind::Equal, TokenKind::EqualEqual,
+        TokenKind::Bang, TokenKind::BangEqual,
+        TokenKind::Less, TokenKind::LessEqual, TokenKind::Greater,
+        TokenKind::GreaterEqual, TokenKind::Spaceship,
+        TokenKind::Plus, TokenKind::PlusPlus,
+        TokenKind::Minus, TokenKind::MinusMinus,
+        TokenKind::Star, TokenKind::Slash, TokenKind::Percent,
+        TokenKind::Power, TokenKind::PlusEqual, TokenKind::MinusEqual,
+        TokenKind::StarEqual, TokenKind::SlashEqual, TokenKind::PercentEqual,
+        TokenKind::PowerEqual, TokenKind::AndAnd, TokenKind::OrOr,
+        TokenKind::LogicalXor, TokenKind::Ampersand, TokenKind::Pipe,
+        TokenKind::Caret, TokenKind::Tilde, TokenKind::AmpersandEqual,
+        TokenKind::PipeEqual, TokenKind::CaretEqual, TokenKind::ShiftLeft,
+        TokenKind::ShiftRight, TokenKind::ShiftRightUnsigned,
+        TokenKind::ShiftLeftEqual, TokenKind::ShiftRightEqual,
+        TokenKind::ShiftRightUnsignedEqual, TokenKind::Question,
+        TokenKind::QuestionQuestion, TokenKind::NullCoalescingEqual,
+        TokenKind::QuestionDot, TokenKind::QuestionLeftBracket,
+        TokenKind::RightBracket, TokenKind::DotStar, TokenKind::Arrow,
+        TokenKind::ArrowStar, TokenKind::FatArrow, TokenKind::Range,
+        TokenKind::RangeInclusive, TokenKind::RangeExclusive, TokenKind::Ellipsis
+    };
+    std::vector<TokenKind> actual;
+    for (const auto kind : tokens) {
+        if (kind != TokenKind::Newline && kind != TokenKind::EndOfFile)
+            actual.push_back(kind);
+    }
+    if (actual != expected) {
+        std::cerr << "operator token mismatch: expected " << expected.size()
+                  << " tokens, got " << actual.size() << '\n';
+        for (std::size_t index = 0; index < actual.size(); ++index)
+            std::cerr << "  actual[" << index << "] = "
+                      << swanc::tokenKindName(actual[index]) << '\n';
+        for (std::size_t index = 0; index < expected.size(); ++index)
+            std::cerr << "  expected[" << index << "] = "
+                      << swanc::tokenKindName(expected[index]) << '\n';
+    }
+    CHECK(actual == expected);
+}
+
 int main() {
     testSwanKeywords();
     testThreadFunctionKeywordBoundaries();
     testIndentationAndNewlines();
     testWhitespaceTypeAnnotationsAndOperators();
+    testCompleteOperationalOperatorTokens();
     testFalseAliasesAndNull();
     testColonAndBracesAreRejected();
     testArraysAndNestedCalls();

@@ -1894,6 +1894,7 @@ void SemanticAnalyzer::analyzeStatement(const ast::Stmt& statement) {
         ++loopDepth_;
         analyzeBlock(statement.body);
         --loopDepth_;
+        if (!statement.alternative.empty()) analyzeBlock(statement.alternative);
         break;
     case K::Loop:
         ++loopDepth_;
@@ -2004,6 +2005,11 @@ void SemanticAnalyzer::analyzeStatement(const ast::Stmt& statement) {
     }
     case K::Catch:
         analyzeBlock(statement.body);
+        break;
+    case K::Requires:
+    case K::Ensures:
+        report("'requires' and 'ensures' are only valid at the start of a function body",
+               statement.location);
         break;
 
     case K::Block:

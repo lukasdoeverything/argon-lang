@@ -205,7 +205,9 @@ struct Stmt {
         Trait,
         Impl,
         Try,
-        Catch
+        Catch,
+        Requires,
+        Ensures
     };
 
     Kind kind{Kind::Expression};

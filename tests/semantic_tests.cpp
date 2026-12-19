@@ -970,5 +970,32 @@ int main() {
         "fn narrow(value i8) -> i16\n"
         "    return value\n");
     assert(!mismatchedWidths.ok());
+    auto contracts = analyze(
+        "fn bounded(a u64, b u64) -> u64\n"
+        "    requires a <= b\n"
+        "    ensures result == b\n"
+        "    return b\n");
+    assert(contracts.ok());
+    auto invalidContractType = analyze(
+        "fn bounded(a u64) -> u64\n"
+        "    requires a\n"
+        "    return a\n");
+    assert(!invalidContractType.ok());
+    auto thenAfterWhile = analyze(
+        "fn count() -> int\n"
+        "    var index int = 0\n"
+        "    while index < 2\n"
+        "        index += 1\n"
+        "    then\n"
+        "        print(index)\n"
+        "    return index\n");
+    assert(thenAfterWhile.ok());
+
+    auto thenBinding = analyze(
+        "fn sequence() -> int\n"
+        "    then finalValue = 1\n"
+        "    return finalValue\n");
+    assert(thenBinding.ok());
+
     return 0;
 }
